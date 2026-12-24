@@ -1,0 +1,34 @@
+# Vestia · Tienda de ropa online
+
+Tienda de moda para Panamá (precios en USD), inspirada en la experiencia de compra de Temu: ofertas con contador, cupones, carrito persistente, favoritos, búsqueda instantánea y suscripción a ofertas por correo.
+
+## Estado actual: fase de diseño
+
+Esta fase es la **propuesta visual e interactiva** para revisar en local antes de conectar el backend. Los datos del catálogo son de ejemplo y se reemplazarán por productos reales.
+
+## Ver en local
+
+```bash
+npm install
+npm run dev
+```
+
+Abre `http://127.0.0.1:5199`.
+
+## Qué ya funciona en la demo
+
+- Catálogo de 12 prendas con ilustraciones vectoriales propias (SVG), filtros por categoría, ordenamiento y búsqueda en vivo.
+- Vista rápida de producto con color, talla y cantidad.
+- Bolsa lateral con cantidades, cupones (`BIENVENIDA`, `VESTIA10`, `LOOK15`), barra de envío gratis y totales.
+- Favoritos, carrito y cupón guardados en `localStorage`.
+- Look completo con 15% de descuento adicional.
+- Contador de ofertas hasta medianoche.
+- Formulario de suscripción a ofertas con validación.
+- Diseño adaptable a móvil: menú lateral, búsqueda y bolsa.
+
+## Siguiente fase (cuando apruebes el diseño)
+
+1. Autenticación con Google (Firebase Auth) y cuenta de usuario.
+2. Catálogo real y pedidos (Firebase Firestore + reglas de seguridad).
+3. Correos de ofertas con Resend y baja de suscripción.
+4. Pagos (Yappy / tarjeta) y panel de administración para productos y pedidos.
