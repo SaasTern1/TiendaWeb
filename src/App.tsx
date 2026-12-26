@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import {
   ArrowRight,
+  Banknote,
   Check,
+  ChevronLeft,
   ChevronRight,
   Heart,
-  Lock,
   Mail,
+  MapPin,
   Menu,
   Minus,
   Plus,
@@ -32,14 +34,80 @@ import {
   type Category,
   type Product,
 } from './data/products'
+import { PANAMA_LOCATIONS, districtsForProvince } from './data/panama'
 import { GarmentArt } from './components/GarmentArt'
 import { ProductCard } from './components/ProductCard'
 
 type CartItem = { key: string; productId: string; size: string; color: string; qty: number }
 type CategoryFilter = 'Todo' | Category
 type SortKey = 'destacados' | 'precio-asc' | 'precio-desc' | 'valoracion'
+type CheckoutStep = 'cart' | 'delivery' | 'success'
+
+type DeliveryForm = {
+  name: string
+  phone: string
+  email: string
+  province: string
+  district: string
+  corregimiento: string
+  address: string
+  reference: string
+  notes: string
+}
+
+type OrderSummary = {
+  number: string
+  createdAt: string
+  items: { name: string; variant: string; qty: number; lineTotal: number }[]
+  subtotal: number
+  discount: number
+  coupon: string | null
+  shipping: number
+  total: number
+  customer: DeliveryForm
+  payment: 'Contra entrega'
+}
+
+const EMPTY_DELIVERY: DeliveryForm = {
+  name: '',
+  phone: '',
+  email: '',
+  province: '',
+  district: '',
+  corregimiento: '',
+  address: '',
+  reference: '',
+  notes: '',
+}
 
 const money = (value: number) => Math.round((value + 1e-9) * 100) / 100
+
+function validateDelivery(form: DeliveryForm) {
+  const errors: Partial<Record<keyof DeliveryForm, string>> = {}
+  if (form.name.trim().length < 3) {
+    errors.name = 'Escribe tu nombre completo.'
+  }
+  const phoneDigits = form.phone.replace(/\D/g, '').replace(/^507/, '')
+  if (!/^[2-8]\d{7}$/.test(phoneDigits)) {
+    errors.phone = 'Escribe un teléfono panameño de 8 dígitos (ej. 6000-0000).'
+  }
+  if (!EMAIL_RE.test(form.email.trim())) {
+    errors.email = 'Escribe un correo válido para enviarte la confirmación.'
+  }
+  if (!form.province) {
+    errors.province = 'Selecciona tu provincia.'
+  }
+  if (!form.district) {
+    errors.district = 'Selecciona tu distrito.'
+  }
+  if (form.address.trim().length < 10) {
+    errors.address = 'Detalla calle, edificio o casa, número y barriada.'
+  }
+  if (form.reference.trim().length < 5) {
+    errors.reference = 'Agrega un punto de referencia para el repartidor.'
+  }
+  return errors
+}
 
 function readStorage<T>(key: string, fallback: T): T {
   try {
@@ -62,6 +130,10 @@ export default function App() {
   const [coupon, setCoupon] = useState('')
   const [couponInput, setCouponInput] = useState('')
   const [cartOpen, setCartOpen] = useState(false)
+  const [checkoutStep, setCheckoutStep] = useState<CheckoutStep>('cart')
+  const [delivery, setDelivery] = useState<DeliveryForm>(EMPTY_DELIVERY)
+  const [checkoutErrors, setCheckoutErrors] = useState<Partial<Record<keyof DeliveryForm, string>>>({})
+  const [lastOrder, setLastOrder] = useState<OrderSummary | null>(null)
   const [menuOpen, setMenuOpen] = useState(false)
   const [authOpen, setAuthOpen] = useState(false)
   const [quickView, setQuickView] = useState<Product | null>(null)
@@ -85,6 +157,16 @@ export default function App() {
     window.clearTimeout(toastTimer.current)
     toastTimer.current = window.setTimeout(() => setToast(null), 3400)
   }, [])
+
+  const closeCart = useCallback(() => {
+    setCartOpen(false)
+    if (checkoutStep === 'success') {
+      setCheckoutStep('cart')
+      setLastOrder(null)
+      setDelivery(EMPTY_DELIVERY)
+      setCheckoutErrors({})
+    }
+  }, [checkoutStep])
 
   useEffect(() => {
     try {
@@ -117,14 +199,14 @@ export default function App() {
       if (event.key !== 'Escape') return
       if (quickView) setQuickView(null)
       else if (authOpen) setAuthOpen(false)
-      else if (cartOpen) setCartOpen(false)
+      else if (cartOpen) closeCart()
       else if (menuOpen) setMenuOpen(false)
       else if (mobileSearchOpen) setMobileSearchOpen(false)
       else setSearchOpen(false)
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [quickView, authOpen, cartOpen, menuOpen, mobileSearchOpen])
+  }, [quickView, authOpen, cartOpen, menuOpen, mobileSearchOpen, closeCart])
 
   const [timeLeft, setTimeLeft] = useState({ h: '00', m: '00', s: '00' })
   useEffect(() => {
@@ -230,6 +312,79 @@ export default function App() {
     } else {
       showToast('Ese cupón no es válido. Prueba con BIENVENIDA')
     }
+  }
+
+  const districts = districtsForProvince(delivery.province)
+
+  const updateDelivery = (field: keyof DeliveryForm, value: string) => {
+    setDelivery((current) => {
+      if (field === 'province') return { ...current, province: value, district: '' }
+      return { ...current, [field]: value }
+    })
+    setCheckoutErrors((current) => {
+      const next = { ...current }
+      delete next[field]
+      if (field === 'province') delete next.district
+      return next
+    })
+  }
+
+  const submitOrder = (event: FormEvent) => {
+    event.preventDefault()
+    if (cartDetails.length === 0) return
+    const errors = validateDelivery(delivery)
+    setCheckoutErrors(errors)
+    if (Object.keys(errors).length > 0) {
+      const firstInvalid = (['name', 'phone', 'email', 'province', 'district', 'address', 'reference'] as const).find(
+        (field) => errors[field],
+      )
+      if (firstInvalid) document.getElementById(`delivery-${firstInvalid}`)?.focus()
+      showToast('Revisa los datos marcados para completar tu pedido.')
+      return
+    }
+
+    const now = new Date()
+    const stamp = `${String(now.getFullYear()).slice(2)}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}`
+    const order: OrderSummary = {
+      number: `VST-${stamp}-${Math.floor(1000 + Math.random() * 9000)}`,
+      createdAt: now.toISOString(),
+      items: cartDetails.map((item) => ({
+        name: item.product.name,
+        variant: `${item.color} · Talla ${item.size}`,
+        qty: item.qty,
+        lineTotal: money(item.product.price * item.qty),
+      })),
+      subtotal,
+      discount,
+      coupon: coupon || null,
+      shipping,
+      total,
+      customer: {
+        ...delivery,
+        name: delivery.name.trim(),
+        phone: delivery.phone.trim(),
+        email: delivery.email.trim(),
+        address: delivery.address.trim(),
+        reference: delivery.reference.trim(),
+        notes: delivery.notes.trim(),
+      },
+      payment: 'Contra entrega',
+    }
+
+    try {
+      const raw = window.localStorage.getItem('vestia-orders')
+      const previous = raw ? (JSON.parse(raw) as unknown[]) : []
+      window.localStorage.setItem('vestia-orders', JSON.stringify([...previous, order]))
+    } catch {
+      /* almacenamiento no disponible */
+    }
+
+    setLastOrder(order)
+    setCart([])
+    setCoupon('')
+    setCouponInput('')
+    setCheckoutStep('success')
+    showToast('Pedido registrado. Pagas al recibirlo.')
   }
 
   const addLook = () => {
@@ -451,7 +606,7 @@ export default function App() {
               <div className="ticker__group" key={group}>
                 <span>Hasta -40% en ofertas del día</span>
                 <i>✦</i>
-                <span>Pago con Yappy, tarjeta o contra entrega</span>
+                <span>Pago contra entrega: pagas al recibir tu pedido</span>
                 <i>✦</i>
                 <span>Cupón BIENVENIDA: 15% de descuento</span>
                 <i>✦</i>
@@ -706,7 +861,7 @@ export default function App() {
           </div>
           <div className="footer__col">
             <h3>Formas de pago</h3>
-            <p className="footer__pay">Yappy · Visa · Mastercard · Clave · Contra entrega</p>
+            <p className="footer__pay">Pago contra entrega en efectivo al recibir</p>
             <p className="footer__track">Sigue tu pedido y guarda tus favoritos al iniciar sesión con Google.</p>
           </div>
         </div>
@@ -718,93 +873,344 @@ export default function App() {
 
       {/* Bolsa */}
       {cartOpen && (
-        <div className="drawer-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setCartOpen(false) }}>
+        <div className="drawer-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) closeCart() }}>
           <aside className="cart-drawer" role="dialog" aria-modal="true" aria-label="Tu bolsa de compras">
             <header className="cart-drawer__head">
-              <h2>Tu bolsa <span>({cartCount})</span></h2>
-              <button type="button" className="icon-round" onClick={() => setCartOpen(false)} aria-label="Cerrar bolsa"><X size={19} /></button>
+              <div className="cart-drawer__title">
+                {checkoutStep === 'delivery' && (
+                  <button type="button" className="icon-round cart-drawer__back" onClick={() => setCheckoutStep('cart')} aria-label="Volver a la bolsa">
+                    <ChevronLeft size={19} />
+                  </button>
+                )}
+                {checkoutStep === 'cart' && <h2>Tu bolsa <span>({cartCount})</span></h2>}
+                {checkoutStep === 'delivery' && <h2>Realizar pedido</h2>}
+                {checkoutStep === 'success' && <h2>Pedido realizado</h2>}
+              </div>
+              <button type="button" className="icon-round" onClick={closeCart} aria-label="Cerrar bolsa"><X size={19} /></button>
             </header>
 
-            {cartDetails.length === 0 ? (
-              <div className="cart-empty">
-                <span className="cart-empty__icon"><ShoppingBag size={30} /></span>
-                <h3>Tu bolsa está vacía</h3>
-                <p>Explora la nueva temporada y guarda lo que te guste.</p>
-                <button type="button" className="btn btn--ink" onClick={() => { setCartOpen(false); scrollTo('catalogo') }}>Ver productos</button>
-              </div>
-            ) : (
+            {checkoutStep === 'cart' && (
               <>
-                <div className="cart-shipping">
-                  {missingForFree > 0 ? (
-                    <p>Te faltan <strong>{formatPrice(missingForFree)}</strong> para tener envío gratis.</p>
-                  ) : (
-                    <p><strong>¡Envío gratis desbloqueado!</strong></p>
-                  )}
-                  <div className="cart-shipping__bar"><span style={{ width: `${freeShippingProgress}%` }} /></div>
-                </div>
+                {cartDetails.length === 0 ? (
+                  <div className="cart-empty">
+                    <span className="cart-empty__icon"><ShoppingBag size={30} /></span>
+                    <h3>Tu bolsa está vacía</h3>
+                    <p>Explora la nueva temporada y guarda lo que te guste.</p>
+                    <button type="button" className="btn btn--ink" onClick={() => { closeCart(); scrollTo('catalogo') }}>Ver productos</button>
+                  </div>
+                ) : (
+                  <>
+                    <div className="cart-shipping">
+                      {missingForFree > 0 ? (
+                        <p>Te faltan <strong>{formatPrice(missingForFree)}</strong> para tener envío gratis.</p>
+                      ) : (
+                        <p><strong>¡Envío gratis desbloqueado!</strong></p>
+                      )}
+                      <div className="cart-shipping__bar"><span style={{ width: `${freeShippingProgress}%` }} /></div>
+                    </div>
 
-                <ul className="cart-items">
-                  {cartDetails.map((item) => (
-                    <li key={item.key} className="cart-item">
-                      <div className="cart-item__thumb" style={{ backgroundColor: item.product.tile }}>
-                        <GarmentArt art={item.product.art} label={item.product.name} />
-                      </div>
-                      <div className="cart-item__body">
-                        <div className="cart-item__top">
-                          <h3>{item.product.name}</h3>
-                          <button type="button" className="icon-plain cart-item__remove" onClick={() => removeItem(item.key)} aria-label={`Quitar ${item.product.name}`}>
-                            <Trash2 size={16} />
-                          </button>
-                        </div>
-                        <p className="cart-item__variant">{item.color} · Talla {item.size}</p>
-                        <div className="cart-item__bottom">
-                          <div className="qty-stepper" aria-label={`Cantidad de ${item.product.name}`}>
-                            <button type="button" onClick={() => updateQty(item.key, -1)} aria-label="Quitar una unidad"><Minus size={14} /></button>
-                            <span>{item.qty}</span>
-                            <button type="button" onClick={() => updateQty(item.key, 1)} aria-label="Añadir una unidad"><Plus size={14} /></button>
+                    <ul className="cart-items">
+                      {cartDetails.map((item) => (
+                        <li key={item.key} className="cart-item">
+                          <div className="cart-item__thumb" style={{ backgroundColor: item.product.tile }}>
+                            <GarmentArt art={item.product.art} label={item.product.name} />
                           </div>
-                          <strong className="cart-item__price">{formatPrice(item.product.price * item.qty)}</strong>
-                        </div>
-                      </div>
-                    </li>
-                  ))}
-                </ul>
+                          <div className="cart-item__body">
+                            <div className="cart-item__top">
+                              <h3>{item.product.name}</h3>
+                              <button type="button" className="icon-plain cart-item__remove" onClick={() => removeItem(item.key)} aria-label={`Quitar ${item.product.name}`}>
+                                <Trash2 size={16} />
+                              </button>
+                            </div>
+                            <p className="cart-item__variant">{item.color} · Talla {item.size}</p>
+                            <div className="cart-item__bottom">
+                              <div className="qty-stepper" aria-label={`Cantidad de ${item.product.name}`}>
+                                <button type="button" onClick={() => updateQty(item.key, -1)} aria-label="Quitar una unidad"><Minus size={14} /></button>
+                                <span>{item.qty}</span>
+                                <button type="button" onClick={() => updateQty(item.key, 1)} aria-label="Añadir una unidad"><Plus size={14} /></button>
+                              </div>
+                              <strong className="cart-item__price">{formatPrice(item.product.price * item.qty)}</strong>
+                            </div>
+                          </div>
+                        </li>
+                      ))}
+                    </ul>
 
-                <div className="cart-coupon">
-                  {coupon && activeCoupon ? (
-                    <div className="cart-coupon__applied">
-                      <span><Tag size={15} aria-hidden="true" /> <strong>{coupon}</strong> · {activeCoupon.label}</span>
-                      <button type="button" className="icon-plain" onClick={() => { setCoupon(''); showToast('Cupón removido') }} aria-label="Quitar cupón"><X size={15} /></button>
+                    <div className="cart-coupon">
+                      {coupon && activeCoupon ? (
+                        <div className="cart-coupon__applied">
+                          <span><Tag size={15} aria-hidden="true" /> <strong>{coupon}</strong> · {activeCoupon.label}</span>
+                          <button type="button" className="icon-plain" onClick={() => { setCoupon(''); showToast('Cupón removido') }} aria-label="Quitar cupón"><X size={15} /></button>
+                        </div>
+                      ) : (
+                        <div className="cart-coupon__form">
+                          <Tag size={16} aria-hidden="true" />
+                          <input
+                            value={couponInput}
+                            onChange={(event) => setCouponInput(event.target.value.toUpperCase())}
+                            onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); applyCoupon() } }}
+                            placeholder="Código de cupón"
+                            aria-label="Código de cupón"
+                          />
+                          <button type="button" onClick={applyCoupon}>Aplicar</button>
+                        </div>
+                      )}
                     </div>
-                  ) : (
-                    <div className="cart-coupon__form">
-                      <Tag size={16} aria-hidden="true" />
+
+                    <footer className="cart-summary">
+                      <dl>
+                        <div><dt>Subtotal</dt><dd>{formatPrice(subtotal)}</dd></div>
+                        {discount > 0 && <div className="cart-summary__discount"><dt>Descuento ({activeCoupon?.percent}%)</dt><dd>-{formatPrice(discount)}</dd></div>}
+                        <div><dt>Envío</dt><dd>{shipping === 0 ? 'Gratis' : formatPrice(shipping)}</dd></div>
+                        <div className="cart-summary__total"><dt>Total</dt><dd>{formatPrice(total)}</dd></div>
+                      </dl>
+                      <button type="button" className="btn btn--accent btn--block" onClick={() => { setCheckoutErrors({}); setCheckoutStep('delivery') }}>
+                        Realizar pedido
+                        <ArrowRight size={17} />
+                      </button>
+                      <p className="cart-summary__note"><Banknote size={15} aria-hidden="true" /> Pagas en efectivo cuando recibas tu pedido</p>
+                    </footer>
+                  </>
+                )}
+              </>
+            )}
+
+            {checkoutStep === 'delivery' && (
+              <form className="checkout" onSubmit={submitOrder} noValidate>
+                <div className="checkout__body">
+                  <div className="checkout__intro">
+                    <span className="checkout__intro-icon"><Truck size={19} aria-hidden="true" /></span>
+                    <div>
+                      <strong>¿Dónde entregamos tu pedido?</strong>
+                      <p>Detalla tu ubicación con el mayor detalle posible para que el repartidor llegue sin problemas. Los campos con * son obligatorios.</p>
+                    </div>
+                  </div>
+
+                  <fieldset className="checkout__group">
+                    <legend>Datos de contacto</legend>
+                    <div className={`field${checkoutErrors.name ? ' is-invalid' : ''}`}>
+                      <label htmlFor="delivery-name">Nombre completo *</label>
                       <input
-                        value={couponInput}
-                        onChange={(event) => setCouponInput(event.target.value.toUpperCase())}
-                        onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); applyCoupon() } }}
-                        placeholder="Código de cupón"
-                        aria-label="Código de cupón"
+                        id="delivery-name"
+                        type="text"
+                        autoComplete="name"
+                        placeholder="Ej. Ana Pérez"
+                        value={delivery.name}
+                        onChange={(event) => updateDelivery('name', event.target.value)}
+                        aria-invalid={Boolean(checkoutErrors.name)}
+                        aria-describedby={checkoutErrors.name ? 'delivery-name-error' : undefined}
                       />
-                      <button type="button" onClick={applyCoupon}>Aplicar</button>
+                      {checkoutErrors.name && <p className="field__error" id="delivery-name-error">{checkoutErrors.name}</p>}
                     </div>
-                  )}
+
+                    <div className={`field${checkoutErrors.phone ? ' is-invalid' : ''}`}>
+                      <label htmlFor="delivery-phone">Teléfono / WhatsApp *</label>
+                      <input
+                        id="delivery-phone"
+                        type="tel"
+                        inputMode="tel"
+                        autoComplete="tel"
+                        placeholder="Ej. 6000-0000"
+                        value={delivery.phone}
+                        onChange={(event) => updateDelivery('phone', event.target.value)}
+                        aria-invalid={Boolean(checkoutErrors.phone)}
+                        aria-describedby={checkoutErrors.phone ? 'delivery-phone-error' : undefined}
+                      />
+                      {checkoutErrors.phone && <p className="field__error" id="delivery-phone-error">{checkoutErrors.phone}</p>}
+                    </div>
+
+                    <div className={`field${checkoutErrors.email ? ' is-invalid' : ''}`}>
+                      <label htmlFor="delivery-email">Correo electrónico *</label>
+                      <input
+                        id="delivery-email"
+                        type="email"
+                        inputMode="email"
+                        autoComplete="email"
+                        placeholder="tu@correo.com"
+                        value={delivery.email}
+                        onChange={(event) => updateDelivery('email', event.target.value)}
+                        aria-invalid={Boolean(checkoutErrors.email)}
+                        aria-describedby={checkoutErrors.email ? 'delivery-email-error' : undefined}
+                      />
+                      {checkoutErrors.email && <p className="field__error" id="delivery-email-error">{checkoutErrors.email}</p>}
+                    </div>
+                  </fieldset>
+
+                  <fieldset className="checkout__group">
+                    <legend>Dirección de entrega</legend>
+                    <div className="field-row">
+                      <div className={`field${checkoutErrors.province ? ' is-invalid' : ''}`}>
+                        <label htmlFor="delivery-province">Provincia *</label>
+                        <select
+                          id="delivery-province"
+                          autoComplete="address-level1"
+                          value={delivery.province}
+                          onChange={(event) => updateDelivery('province', event.target.value)}
+                          aria-invalid={Boolean(checkoutErrors.province)}
+                          aria-describedby={checkoutErrors.province ? 'delivery-province-error' : undefined}
+                        >
+                          <option value="">Selecciona…</option>
+                          {PANAMA_LOCATIONS.map((item) => (
+                            <option key={item.province} value={item.province}>{item.province}</option>
+                          ))}
+                        </select>
+                        {checkoutErrors.province && <p className="field__error" id="delivery-province-error">{checkoutErrors.province}</p>}
+                      </div>
+
+                      <div className={`field${checkoutErrors.district ? ' is-invalid' : ''}`}>
+                        <label htmlFor="delivery-district">Distrito *</label>
+                        <select
+                          id="delivery-district"
+                          autoComplete="address-level2"
+                          value={delivery.district}
+                          disabled={!delivery.province}
+                          onChange={(event) => updateDelivery('district', event.target.value)}
+                          aria-invalid={Boolean(checkoutErrors.district)}
+                          aria-describedby={checkoutErrors.district ? 'delivery-district-error' : undefined}
+                        >
+                          <option value="">{delivery.province ? 'Selecciona…' : 'Elige provincia'}</option>
+                          {districts.map((district) => (
+                            <option key={district} value={district}>{district}</option>
+                          ))}
+                        </select>
+                        {checkoutErrors.district && <p className="field__error" id="delivery-district-error">{checkoutErrors.district}</p>}
+                      </div>
+                    </div>
+
+                    <div className="field">
+                      <label htmlFor="delivery-corregimiento">Corregimiento o barriada <span>(opcional)</span></label>
+                      <input
+                        id="delivery-corregimiento"
+                        type="text"
+                        autoComplete="address-level3"
+                        placeholder="Ej. Bella Vista, San Francisco…"
+                        value={delivery.corregimiento}
+                        onChange={(event) => updateDelivery('corregimiento', event.target.value)}
+                      />
+                    </div>
+
+                    <div className={`field${checkoutErrors.address ? ' is-invalid' : ''}`}>
+                      <label htmlFor="delivery-address">Dirección exacta *</label>
+                      <textarea
+                        id="delivery-address"
+                        rows={3}
+                        autoComplete="street-address"
+                        placeholder="Ej. Calle 50, edificio Park Avenue, apto. 3B, Bella Vista."
+                        value={delivery.address}
+                        onChange={(event) => updateDelivery('address', event.target.value)}
+                        aria-invalid={Boolean(checkoutErrors.address)}
+                        aria-describedby={checkoutErrors.address ? 'delivery-address-error' : 'delivery-address-hint'}
+                      />
+                      {checkoutErrors.address ? (
+                        <p className="field__error" id="delivery-address-error">{checkoutErrors.address}</p>
+                      ) : (
+                        <p className="field__hint" id="delivery-address-hint">Incluye calle, número, edificio o casa y barriada para que el repartidor la ubique fácilmente.</p>
+                      )}
+                    </div>
+
+                    <div className={`field${checkoutErrors.reference ? ' is-invalid' : ''}`}>
+                      <label htmlFor="delivery-reference">Punto de referencia *</label>
+                      <textarea
+                        id="delivery-reference"
+                        rows={2}
+                        placeholder="Ej. Frente a la farmacia, casa verde al lado del abasto, portón negro."
+                        value={delivery.reference}
+                        onChange={(event) => updateDelivery('reference', event.target.value)}
+                        aria-invalid={Boolean(checkoutErrors.reference)}
+                        aria-describedby={checkoutErrors.reference ? 'delivery-reference-error' : undefined}
+                      />
+                      {checkoutErrors.reference && <p className="field__error" id="delivery-reference-error">{checkoutErrors.reference}</p>}
+                    </div>
+
+                    <div className="field">
+                      <label htmlFor="delivery-notes">Indicaciones para la entrega <span>(opcional)</span></label>
+                      <textarea
+                        id="delivery-notes"
+                        rows={2}
+                        placeholder="Ej. Entregar después de las 3:00 p. m., tocar el timbre dos veces."
+                        value={delivery.notes}
+                        onChange={(event) => updateDelivery('notes', event.target.value)}
+                      />
+                    </div>
+                  </fieldset>
+
+                  <div className="checkout__payment">
+                    <span className="checkout__payment-icon"><Banknote size={19} aria-hidden="true" /></span>
+                    <div>
+                      <strong>Pago contra entrega</strong>
+                      <p>Pagas en efectivo al repartidor cuando recibas tu pedido. Ten listo <strong>{formatPrice(total)}</strong>. Llega en 2 a 4 días hábiles.</p>
+                    </div>
+                  </div>
                 </div>
 
-                <footer className="cart-summary">
+                <footer className="cart-summary checkout__foot">
                   <dl>
                     <div><dt>Subtotal</dt><dd>{formatPrice(subtotal)}</dd></div>
                     {discount > 0 && <div className="cart-summary__discount"><dt>Descuento ({activeCoupon?.percent}%)</dt><dd>-{formatPrice(discount)}</dd></div>}
                     <div><dt>Envío</dt><dd>{shipping === 0 ? 'Gratis' : formatPrice(shipping)}</dd></div>
-                    <div className="cart-summary__total"><dt>Total</dt><dd>{formatPrice(total)}</dd></div>
+                    <div className="cart-summary__total"><dt>Total a pagar al recibir</dt><dd>{formatPrice(total)}</dd></div>
                   </dl>
-                  <button type="button" className="btn btn--accent btn--block" onClick={() => showToast('El pago con Yappy y tarjeta se conecta en la siguiente fase.')}>
-                    <Lock size={16} />
-                    Finalizar compra
+                  <button type="submit" className="btn btn--accent btn--block">
+                    <Banknote size={17} aria-hidden="true" />
+                    Confirmar pedido · {formatPrice(total)}
                   </button>
-                  <p className="cart-summary__note"><ShieldCheck size={14} aria-hidden="true" /> Pago seguro · Yappy, tarjeta o contra entrega</p>
+                  <p className="cart-summary__note"><MapPin size={14} aria-hidden="true" /> Entrega en 2 a 4 días hábiles</p>
                 </footer>
-              </>
+              </form>
+            )}
+
+            {checkoutStep === 'success' && lastOrder && (
+              <div className="checkout-success">
+                <div className="checkout-success__body">
+                  <span className="checkout-success__icon"><Check size={26} aria-hidden="true" /></span>
+                  <h3>¡Gracias, {lastOrder.customer.name.split(' ')[0]}!</h3>
+                  <p>Recibimos tu pedido <strong>{lastOrder.number}</strong>. Te contactaremos al <strong>{lastOrder.customer.phone}</strong> para coordinar la entrega.</p>
+
+                  <div className="checkout-success__card">
+                    <p className="checkout-success__label">Resumen del pedido</p>
+                    <ul>
+                      {lastOrder.items.map((item, index) => (
+                        <li key={`${item.name}-${index}`}>
+                          <span><strong>{item.qty}×</strong> {item.name}<small>{item.variant}</small></span>
+                          <strong>{formatPrice(item.lineTotal)}</strong>
+                        </li>
+                      ))}
+                    </ul>
+                    <dl>
+                      <div><dt>Subtotal</dt><dd>{formatPrice(lastOrder.subtotal)}</dd></div>
+                      {lastOrder.discount > 0 && (
+                        <div className="cart-summary__discount">
+                          <dt>Descuento{lastOrder.coupon ? ` (${lastOrder.coupon})` : ''}</dt>
+                          <dd>-{formatPrice(lastOrder.discount)}</dd>
+                        </div>
+                      )}
+                      <div><dt>Envío</dt><dd>{lastOrder.shipping === 0 ? 'Gratis' : formatPrice(lastOrder.shipping)}</dd></div>
+                      <div className="checkout-success__total"><dt>Total contra entrega</dt><dd>{formatPrice(lastOrder.total)}</dd></div>
+                    </dl>
+                  </div>
+
+                  <div className="checkout-success__address">
+                    <p className="checkout-success__label"><MapPin size={15} aria-hidden="true" /> Dirección de entrega</p>
+                    <strong>{lastOrder.customer.name}</strong>
+                    <span>{lastOrder.customer.address}</span>
+                    {lastOrder.customer.corregimiento && <span>{lastOrder.customer.corregimiento}</span>}
+                    <span>{lastOrder.customer.district}, {lastOrder.customer.province}</span>
+                    <span>Referencia: {lastOrder.customer.reference}</span>
+                    {lastOrder.customer.notes && <span>Indicaciones: {lastOrder.customer.notes}</span>}
+                    <span>Teléfono: {lastOrder.customer.phone}</span>
+                  </div>
+
+                  <div className="checkout-success__pay">
+                    <Banknote size={19} aria-hidden="true" />
+                    <p><strong>Pago contra entrega</strong>Ten listo {formatPrice(lastOrder.total)} en efectivo. Pagas al repartidor cuando recibas tu pedido.</p>
+                  </div>
+                </div>
+
+                <footer className="cart-summary checkout__foot">
+                  <button type="button" className="btn btn--ink btn--block" onClick={closeCart}>Seguir comprando</button>
+                  <p className="cart-summary__note"><ShieldCheck size={14} aria-hidden="true" /> Guarda tu número de pedido: {lastOrder.number}</p>
+                </footer>
+              </div>
             )}
           </aside>
         </div>

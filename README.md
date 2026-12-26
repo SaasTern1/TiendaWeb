@@ -20,7 +20,8 @@ Abre `http://127.0.0.1:5199`.
 - Catálogo de 12 prendas con ilustraciones vectoriales propias (SVG), filtros por categoría, ordenamiento y búsqueda en vivo.
 - Vista rápida de producto con color, talla y cantidad.
 - Bolsa lateral con cantidades, cupones (`BIENVENIDA`, `VESTIA10`, `LOOK15`), barra de envío gratis y totales.
-- Favoritos, carrito y cupón guardados en `localStorage`.
+- Pedido contra entrega: botón **Realizar pedido**, formulario de contacto y ubicación detallada (provincia, distrito, corregimiento/barriada, dirección exacta, punto de referencia e indicaciones), validación por campo y confirmación con número de pedido (`VST-…`).
+- Favoritos, carrito, cupón, datos de entrega y pedidos guardados en `localStorage`.
 - Look completo con 15% de descuento adicional.
 - Contador de ofertas hasta medianoche.
 - Formulario de suscripción a ofertas con validación.
@@ -29,6 +30,6 @@ Abre `http://127.0.0.1:5199`.
 ## Siguiente fase (cuando apruebes el diseño)
 
 1. Autenticación con Google (Firebase Auth) y cuenta de usuario.
-2. Catálogo real y pedidos (Firebase Firestore + reglas de seguridad).
-3. Correos de ofertas con Resend y baja de suscripción.
-4. Pagos (Yappy / tarjeta) y panel de administración para productos y pedidos.
+2. Catálogo real y pedidos en Firebase Firestore con reglas de seguridad (hoy los pedidos se guardan solo en el navegador).
+3. Correos de ofertas con Resend, baja de suscripción y correo de confirmación del pedido.
+4. Panel de administración para productos y pedidos; pagos en línea opcionales (Yappy / tarjeta) más adelante.
