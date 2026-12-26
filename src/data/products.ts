@@ -30,6 +30,7 @@ export type Product = {
   deal?: boolean
   stockLeft?: number
   collection?: 'nueva' | 'esencial'
+  imageUrl?: string
 }
 
 export const CATEGORIES: { name: Category; art: ArtKey; tile: string; note: string }[] = [

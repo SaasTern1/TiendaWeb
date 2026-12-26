@@ -1001,6 +1001,26 @@ h2 {
   height: 100%;
 }
 
+.product-card__art.has-image {
+  padding: 0;
+}
+
+.product-card__art img,
+.search-result__thumb img,
+.cart-item__thumb img,
+.look__thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.product-modal__media > img {
+  width: 100%;
+  height: 100%;
+  min-height: inherit;
+  object-fit: cover;
+}
+
 .product-card__media:hover .product-card__art {
   transform: scale(1.04) rotate(-2deg);
 }
@@ -2962,6 +2982,124 @@ h2 {
   color: #8a8494;
   font-size: 13px;
   line-height: 1.5;
+}
+
+.auth-modal__email {
+  text-align: left;
+}
+
+.auth-modal__email-submit {
+  margin-top: 12px;
+}
+
+.auth-modal__error,
+.auth-modal__notice {
+  margin: 12px 0 0;
+  padding: 10px 12px;
+  border-radius: 12px;
+  font-size: 13px;
+  line-height: 1.45;
+  text-align: left;
+}
+
+.auth-modal__error {
+  background: #ffe9e2;
+  color: #9d2d12;
+}
+
+.auth-modal__notice {
+  background: #e8ecff;
+  color: #1c2a8f;
+}
+
+.auth-modal__signout {
+  margin-top: 8px;
+}
+
+.auth-account {
+  margin: 4px 0 18px;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background: #fffdf8;
+  text-align: left;
+}
+
+.auth-account__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.auth-account__head strong {
+  font-size: 14px;
+}
+
+.auth-account__head span {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.auth-orders {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.auth-orders li {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+
+.auth-orders li:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.auth-orders li > div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.auth-orders strong {
+  font-size: 13px;
+}
+
+.auth-orders small {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.auth-orders li > span {
+  font-size: 13px;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.auth-account__hint {
+  margin: 12px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.btn:disabled,
+.google-button:disabled {
+  opacity: 0.6;
+  cursor: progress;
+  transform: none;
 }
 
 /* Toast -------------------------------------------------------------------- */

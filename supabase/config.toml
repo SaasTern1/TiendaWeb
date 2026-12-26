@@ -1,0 +1,12 @@
+project_id = "tiendaweb"
+
+# Las funciones públicas validan sus propios datos (UUID de pedido, token de
+# suscripción o JWT de administrador), así que no dependen de verify_jwt.
+[functions.send-order-confirmation]
+verify_jwt = false
+
+[functions.newsletter-welcome]
+verify_jwt = false
+
+[functions.send-offer-campaign]
+verify_jwt = false

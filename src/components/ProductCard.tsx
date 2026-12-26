@@ -26,8 +26,17 @@ export function ProductCard({ product, dark = false, favorite, onToggleFavorite,
         >
           <Heart size={18} strokeWidth={2} fill={favorite ? 'currentColor' : 'none'} />
         </button>
-        <button type="button" className="product-card__art" onClick={() => onQuickView(product)} aria-label={`Ver ${product.name}`}>
-          <GarmentArt art={product.art} label={product.name} />
+        <button
+          type="button"
+          className={`product-card__art${product.imageUrl ? ' has-image' : ''}`}
+          onClick={() => onQuickView(product)}
+          aria-label={`Ver ${product.name}`}
+        >
+          {product.imageUrl ? (
+            <img src={product.imageUrl} alt="" loading="lazy" />
+          ) : (
+            <GarmentArt art={product.art} label={product.name} />
+          )}
         </button>
         <button type="button" className="product-card__add" onClick={() => onAdd(product)}>
           <Plus size={16} strokeWidth={2.5} />

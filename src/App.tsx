@@ -6,6 +6,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Heart,
+  LogOut,
   Mail,
   MapPin,
   Menu,
@@ -37,6 +38,17 @@ import {
 import { PANAMA_LOCATIONS, districtsForProvince } from './data/panama'
 import { GarmentArt } from './components/GarmentArt'
 import { ProductCard } from './components/ProductCard'
+import {
+  isSupabaseConfigured,
+  mapAuthUser,
+  mapCouponRow,
+  mapProductRow,
+  orderErrorMessage,
+  supabase,
+  type AuthUser,
+  type CouponRow,
+  type ProductRow,
+} from './lib/supabase'
 
 type CartItem = { key: string; productId: string; size: string; color: string; qty: number }
 type CategoryFilter = 'Todo' | Category
@@ -66,6 +78,34 @@ type OrderSummary = {
   total: number
   customer: DeliveryForm
   payment: 'Contra entrega'
+}
+
+type AccountOrder = {
+  number: string
+  total: number
+  status: string
+  createdAt: string
+  items: { name: string; qty: number }[]
+}
+
+type AccountOrderRow = {
+  number: string
+  total: number | string
+  status: string
+  created_at: string
+  order_items: { name: string; qty: number | string }[] | null
+}
+
+type CreateOrderResult = {
+  id: string
+  number: string
+  createdAt: string
+  subtotal: number | string
+  discount: number | string
+  coupon: string | null
+  shipping: number | string
+  total: number | string
+  items: { name: string; variant: string; qty: number | string; lineTotal: number | string }[]
 }
 
 const EMPTY_DELIVERY: DeliveryForm = {
@@ -134,8 +174,19 @@ export default function App() {
   const [delivery, setDelivery] = useState<DeliveryForm>(EMPTY_DELIVERY)
   const [checkoutErrors, setCheckoutErrors] = useState<Partial<Record<keyof DeliveryForm, string>>>({})
   const [lastOrder, setLastOrder] = useState<OrderSummary | null>(null)
+  const [submittingOrder, setSubmittingOrder] = useState(false)
+  const [products, setProducts] = useState<Product[]>(PRODUCTS)
+  const [coupons, setCoupons] = useState<Record<string, { percent: number; label: string }>>(COUPONS)
   const [menuOpen, setMenuOpen] = useState(false)
   const [authOpen, setAuthOpen] = useState(false)
+  const [authUser, setAuthUser] = useState<AuthUser | null>(null)
+  const [authBusy, setAuthBusy] = useState(false)
+  const [authEmail, setAuthEmail] = useState('')
+  const [authNotice, setAuthNotice] = useState<string | null>(null)
+  const [authError, setAuthError] = useState<string | null>(null)
+  const [accountOrders, setAccountOrders] = useState<AccountOrder[]>([])
+  const [accountOrdersLoading, setAccountOrdersLoading] = useState(false)
+  const [ordersVersion, setOrdersVersion] = useState(0)
   const [quickView, setQuickView] = useState<Product | null>(null)
   const [selectedColor, setSelectedColor] = useState(0)
   const [selectedSize, setSelectedSize] = useState('')
@@ -149,6 +200,7 @@ export default function App() {
   const [newsletterEmail, setNewsletterEmail] = useState('')
   const [newsletterDone, setNewsletterDone] = useState(false)
   const [newsletterError, setNewsletterError] = useState('')
+  const [newsletterSubmitting, setNewsletterSubmitting] = useState(false)
   const [toast, setToast] = useState<string | null>(null)
   const toastTimer = useRef<number | undefined>(undefined)
 
@@ -176,6 +228,148 @@ export default function App() {
       /* almacenamiento no disponible */
     }
   }, [cart, favorites])
+
+  // Catálogo y cupones desde Supabase (si está configurado). Si falla, se
+  // conserva el catálogo local como respaldo para que la tienda siga visible.
+  useEffect(() => {
+    const client = supabase
+    if (!client) return
+    let cancelled = false
+    const loadCatalog = async () => {
+      const [productsResult, couponsResult] = await Promise.all([
+        client
+          .from('products')
+          .select('id,name,category,price,old_price,rating,reviews,art,tile,description,colors,sizes,deal,stock_left,collection,image_url')
+          .eq('is_active', true)
+          .order('sort_order', { ascending: true })
+          .order('name', { ascending: true }),
+        client.from('coupons').select('code,percent,label').eq('active', true),
+      ])
+      if (cancelled) return
+
+      if (productsResult.error) {
+        console.warn('No se pudo cargar el catálogo desde Supabase:', productsResult.error.message)
+      } else if (productsResult.data && productsResult.data.length > 0) {
+        setProducts((productsResult.data as ProductRow[]).map(mapProductRow))
+      }
+
+      if (couponsResult.error) {
+        console.warn('No se pudieron cargar los cupones desde Supabase:', couponsResult.error.message)
+      } else if (couponsResult.data && couponsResult.data.length > 0) {
+        const nextCoupons: Record<string, { percent: number; label: string }> = {}
+        for (const row of couponsResult.data as CouponRow[]) {
+          const mapped = mapCouponRow(row)
+          nextCoupons[mapped.code] = { percent: mapped.percent, label: mapped.label }
+        }
+        setCoupons(nextCoupons)
+      }
+    }
+    void loadCatalog()
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  // Sesión de usuario (Google / enlace mágico por correo)
+  useEffect(() => {
+    const client = supabase
+    if (!client) return
+    let active = true
+    void client.auth.getSession().then(({ data }) => {
+      if (active) setAuthUser(mapAuthUser(data.session?.user))
+    })
+    const { data: subscription } = client.auth.onAuthStateChange((_event, session) => {
+      if (active) setAuthUser(mapAuthUser(session?.user))
+    })
+    return () => {
+      active = false
+      subscription.subscription.unsubscribe()
+    }
+  }, [])
+
+  // Al iniciar sesión: trae favoritos guardados y fusiona los locales.
+  useEffect(() => {
+    const client = supabase
+    if (!client || !authUser) return
+    let cancelled = false
+    const syncFavorites = async () => {
+      const { data, error } = await client.from('favorites').select('product_id').eq('user_id', authUser.id)
+      if (cancelled || error) return
+      const remoteIds = (data ?? []).map((row) => String(row.product_id))
+      const localFavorites = favorites
+      const missing = localFavorites.filter((id) => !remoteIds.includes(id))
+      if (missing.length > 0) {
+        await client
+          .from('favorites')
+          .upsert(
+            missing.map((productId) => ({ user_id: authUser.id, product_id: productId })),
+            { onConflict: 'user_id,product_id', ignoreDuplicates: true },
+          )
+      }
+      if (!cancelled) setFavorites(Array.from(new Set([...localFavorites, ...remoteIds])))
+    }
+    void syncFavorites()
+    return () => {
+      cancelled = true
+    }
+    // Se ejecuta solo al cambiar de usuario; los favoritos locales se leen una vez.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [authUser])
+
+  // Últimos pedidos del usuario autenticado (RLS filtra por usuario/correo)
+  useEffect(() => {
+    const client = supabase
+    if (!client || !authUser) {
+      setAccountOrders([])
+      return
+    }
+    let cancelled = false
+    setAccountOrdersLoading(true)
+    const loadOrders = async () => {
+      const { data, error } = await client
+        .from('orders')
+        .select('number,total,status,created_at,order_items(name,qty)')
+        .order('created_at', { ascending: false })
+        .limit(5)
+      if (cancelled) return
+      if (!error && data) {
+        setAccountOrders(
+          (data as AccountOrderRow[]).map((row) => ({
+            number: row.number,
+            total: Number(row.total) || 0,
+            status: row.status,
+            createdAt: row.created_at,
+            items: (row.order_items ?? []).map((item) => ({ name: item.name, qty: Number(item.qty) || 0 })),
+          })),
+        )
+      }
+      setAccountOrdersLoading(false)
+    }
+    void loadOrders()
+    return () => {
+      cancelled = true
+    }
+  }, [authUser, ordersVersion])
+
+  // Baja de suscriptores desde el enlace del correo: /?baja=<token>
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search)
+    const token = params.get('baja')
+    if (!token) return
+    params.delete('baja')
+    const query = params.toString()
+    window.history.replaceState(null, '', `${window.location.pathname}${query ? `?${query}` : ''}${window.location.hash}`)
+    const client = supabase
+    if (!client) {
+      showToast('El enlace de baja necesita la conexión con Supabase.')
+      return
+    }
+    void client.rpc('unsubscribe_newsletter', { p_token: token }).then(({ data, error }) => {
+      if (error) showToast('No pudimos procesar la baja. Inténtalo de nuevo.')
+      else if (data) showToast('Listo: ya no recibirás correos de ofertas.')
+      else showToast('Ese enlace de baja ya no es válido.')
+    })
+  }, [showToast])
 
   useEffect(() => {
     const onScroll = () => setScrolled(window.scrollY > 32)
@@ -252,11 +446,18 @@ export default function App() {
   }
 
   const toggleFavorite = (id: string) => {
-    setFavorites((current) => {
-      const exists = current.includes(id)
-      showToast(exists ? 'Quitado de favoritos' : 'Guardado en favoritos')
-      return exists ? current.filter((item) => item !== id) : [...current, id]
-    })
+    const exists = favorites.includes(id)
+    setFavorites((current) => (exists ? current.filter((item) => item !== id) : [...current, id]))
+    showToast(exists ? 'Quitado de favoritos' : 'Guardado en favoritos')
+    const client = supabase
+    if (client && authUser) {
+      const request = exists
+        ? client.from('favorites').delete().eq('user_id', authUser.id).eq('product_id', id)
+        : client.from('favorites').insert({ user_id: authUser.id, product_id: id })
+      void request.then(({ error }) => {
+        if (error) console.warn('No se pudo sincronizar el favorito:', error.message)
+      })
+    }
   }
 
   const selectCategory = (next: CategoryFilter) => {
@@ -271,20 +472,24 @@ export default function App() {
     document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
   }
 
+  const findProduct = (id: string) =>
+    products.find((candidate) => candidate.id === id) ?? PRODUCTS.find((candidate) => candidate.id === id)
+
   const cartDetails = useMemo(
     () =>
       cart
         .map((item) => {
-          const product = PRODUCTS.find((candidate) => candidate.id === item.productId)
+          const product = findProduct(item.productId)
           return product ? { ...item, product } : null
         })
         .filter((item): item is CartItem & { product: Product } => item !== null),
-    [cart],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [cart, products],
   )
 
   const cartCount = cart.reduce((total, item) => total + item.qty, 0)
   const subtotal = money(cartDetails.reduce((total, item) => total + item.product.price * item.qty, 0))
-  const activeCoupon = coupon ? COUPONS[coupon] : undefined
+  const activeCoupon = coupon ? coupons[coupon] : undefined
   const discountedSubtotal = activeCoupon ? money((subtotal * (100 - activeCoupon.percent)) / 100) : subtotal
   const discount = money(subtotal - discountedSubtotal)
   const shipping = discountedSubtotal === 0 || discountedSubtotal >= FREE_SHIPPING_FROM ? 0 : SHIPPING_COST
@@ -305,10 +510,11 @@ export default function App() {
   const applyCoupon = () => {
     const code = couponInput.trim().toUpperCase()
     if (!code) return
-    if (COUPONS[code]) {
+    const found = coupons[code]
+    if (found) {
       setCoupon(code)
       setCouponInput('')
-      showToast(`Cupón aplicado: ${COUPONS[code].label}`)
+      showToast(`Cupón aplicado: ${found.label}`)
     } else {
       showToast('Ese cupón no es válido. Prueba con BIENVENIDA')
     }
@@ -329,9 +535,9 @@ export default function App() {
     })
   }
 
-  const submitOrder = (event: FormEvent) => {
+  const submitOrder = async (event: FormEvent) => {
     event.preventDefault()
-    if (cartDetails.length === 0) return
+    if (submittingOrder || cartDetails.length === 0) return
     const errors = validateDelivery(delivery)
     setCheckoutErrors(errors)
     if (Object.keys(errors).length > 0) {
@@ -343,40 +549,100 @@ export default function App() {
       return
     }
 
-    const now = new Date()
-    const stamp = `${String(now.getFullYear()).slice(2)}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}`
-    const order: OrderSummary = {
-      number: `VST-${stamp}-${Math.floor(1000 + Math.random() * 9000)}`,
-      createdAt: now.toISOString(),
-      items: cartDetails.map((item) => ({
-        name: item.product.name,
-        variant: `${item.color} · Talla ${item.size}`,
-        qty: item.qty,
-        lineTotal: money(item.product.price * item.qty),
-      })),
-      subtotal,
-      discount,
-      coupon: coupon || null,
-      shipping,
-      total,
-      customer: {
-        ...delivery,
-        name: delivery.name.trim(),
-        phone: delivery.phone.trim(),
-        email: delivery.email.trim(),
-        address: delivery.address.trim(),
-        reference: delivery.reference.trim(),
-        notes: delivery.notes.trim(),
-      },
-      payment: 'Contra entrega',
+    const customer: DeliveryForm = {
+      ...delivery,
+      name: delivery.name.trim(),
+      phone: delivery.phone.trim(),
+      email: delivery.email.trim(),
+      address: delivery.address.trim(),
+      reference: delivery.reference.trim(),
+      notes: delivery.notes.trim(),
     }
 
-    try {
-      const raw = window.localStorage.getItem('vestia-orders')
-      const previous = raw ? (JSON.parse(raw) as unknown[]) : []
-      window.localStorage.setItem('vestia-orders', JSON.stringify([...previous, order]))
-    } catch {
-      /* almacenamiento no disponible */
+    const client = supabase
+    let order: OrderSummary
+
+    if (client) {
+      setSubmittingOrder(true)
+      try {
+        const { data, error } = await client.rpc('create_order', {
+          p_payload: {
+            items: cartDetails.map((item) => ({
+              productId: item.productId,
+              size: item.size,
+              color: item.color,
+              qty: item.qty,
+            })),
+            customer,
+            coupon: coupon || null,
+          },
+        })
+        if (error) {
+          showToast(orderErrorMessage(error.message))
+          return
+        }
+        const result = data as CreateOrderResult
+        order = {
+          number: result.number,
+          createdAt: typeof result.createdAt === 'string' ? result.createdAt : new Date().toISOString(),
+          items: (result.items ?? []).map((item) => ({
+            name: item.name,
+            variant: item.variant,
+            qty: Number(item.qty),
+            lineTotal: Number(item.lineTotal),
+          })),
+          subtotal: Number(result.subtotal),
+          discount: Number(result.discount),
+          coupon: result.coupon ?? null,
+          shipping: Number(result.shipping),
+          total: Number(result.total),
+          customer,
+          payment: 'Contra entrega',
+        }
+
+        // Correo de confirmación con Resend (Edge Function). No bloquea el pedido si falla.
+        void client.functions
+          .invoke('send-order-confirmation', { body: { orderId: result.id } })
+          .then(({ error: emailError }) => {
+            if (emailError) console.warn('No se pudo enviar el correo de confirmación:', emailError.message)
+          })
+          .catch((emailError) => console.warn('No se pudo enviar el correo de confirmación:', emailError))
+      } catch (error) {
+        console.warn('Error al registrar el pedido:', error)
+        showToast('No pudimos registrar tu pedido. Revisa tu conexión e inténtalo de nuevo.')
+        return
+      } finally {
+        setSubmittingOrder(false)
+      }
+    } else {
+      // Modo demo sin Supabase: el pedido queda solo en este navegador.
+      const now = new Date()
+      const stamp = `${String(now.getFullYear()).slice(2)}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}`
+      order = {
+        number: `VST-${stamp}-${Math.floor(1000 + Math.random() * 9000)}`,
+        createdAt: now.toISOString(),
+        items: cartDetails.map((item) => ({
+          name: item.product.name,
+          variant: `${item.color} · Talla ${item.size}`,
+          qty: item.qty,
+          lineTotal: money(item.product.price * item.qty),
+        })),
+        subtotal,
+        discount,
+        coupon: coupon || null,
+        shipping,
+        total,
+        customer,
+        payment: 'Contra entrega',
+      }
+
+      try {
+        const raw = window.localStorage.getItem('vestia-orders')
+        const previous = raw ? (JSON.parse(raw) as unknown[]) : []
+        window.localStorage.setItem('vestia-orders', JSON.stringify([...previous, order]))
+      } catch {
+        /* almacenamiento no disponible */
+      }
     }
 
     setLastOrder(order)
@@ -384,6 +650,7 @@ export default function App() {
     setCoupon('')
     setCouponInput('')
     setCheckoutStep('success')
+    if (client && authUser) setOrdersVersion((value) => value + 1)
   }
 
   const addLook = () => {
@@ -395,7 +662,7 @@ export default function App() {
     setCart((current) => {
       let next = [...current]
       for (const piece of look) {
-        const product = PRODUCTS.find((item) => item.id === piece.id)
+        const product = findProduct(piece.id)
         if (!product) continue
         const key = `${product.id}|${piece.size}|${piece.color}`
         const existing = next.find((item) => item.key === key)
@@ -404,20 +671,23 @@ export default function App() {
       }
       return next
     })
-    if (!coupon || (COUPONS[coupon]?.percent ?? 0) < COUPONS.LOOK15.percent) setCoupon('LOOK15')
+    const lookCoupon = coupons.LOOK15
+    if (lookCoupon && (!coupon || (coupons[coupon]?.percent ?? 0) < lookCoupon.percent)) setCoupon('LOOK15')
     setToast(null)
     setCartOpen(true)
   }
 
   const normalizedSearch = search.trim().toLowerCase()
   const searchResults = normalizedSearch
-    ? PRODUCTS.filter((product) =>
-        `${product.name} ${product.category} ${product.description}`.toLowerCase().includes(normalizedSearch),
-      ).slice(0, 5)
+    ? products
+        .filter((product) =>
+          `${product.name} ${product.category} ${product.description}`.toLowerCase().includes(normalizedSearch),
+        )
+        .slice(0, 5)
     : []
 
   const visibleProducts = useMemo(() => {
-    const matches = PRODUCTS.filter((product) => {
+    const matches = products.filter((product) => {
       const inCategory = category === 'Todo' || product.category === category
       const haystack = `${product.name} ${product.category} ${product.description}`.toLowerCase()
       return inCategory && (!normalizedSearch || haystack.includes(normalizedSearch))
@@ -427,25 +697,119 @@ export default function App() {
     if (sort === 'precio-desc') sorted.sort((a, b) => b.price - a.price)
     if (sort === 'valoracion') sorted.sort((a, b) => b.rating - a.rating || b.reviews - a.reviews)
     return sorted
-  }, [category, normalizedSearch, sort])
+  }, [category, normalizedSearch, sort, products])
 
-  const heroDress = PRODUCTS.find((product) => product.id === 'vestido-lino')!
-  const heroSneakers = PRODUCTS.find((product) => product.id === 'zapatillas-urbanas')!
-  const heroBag = PRODUCTS.find((product) => product.id === 'bolso-tejido')!
+  const heroDress = findProduct('vestido-lino') ?? products[0] ?? PRODUCTS[0]
+  const heroSneakers = findProduct('zapatillas-urbanas') ?? heroDress
+  const heroBag = findProduct('bolso-tejido') ?? heroDress
   const lookProducts = ['vestido-lino', 'bolso-tejido', 'sandalias-cuero']
-    .map((id) => PRODUCTS.find((product) => product.id === id))
+    .map((id) => findProduct(id))
     .filter((product): product is Product => Boolean(product))
   const lookSubtotal = lookProducts.reduce((sum, product) => sum + product.price, 0)
-  const lookPrice = money((lookSubtotal * (100 - COUPONS.LOOK15.percent)) / 100)
+  const lookCoupon = coupons.LOOK15 ?? COUPONS.LOOK15
+  const lookPrice = money((lookSubtotal * (100 - lookCoupon.percent)) / 100)
 
-  const submitNewsletter = (event: FormEvent) => {
+  const submitNewsletter = async (event: FormEvent) => {
     event.preventDefault()
-    if (!EMAIL_RE.test(newsletterEmail.trim())) {
+    if (newsletterSubmitting) return
+    const email = newsletterEmail.trim().toLowerCase()
+    if (!EMAIL_RE.test(email)) {
       setNewsletterError('Escribe un correo válido para recibir las ofertas.')
       return
     }
     setNewsletterError('')
-    setNewsletterDone(true)
+    const client = supabase
+    if (!client) {
+      setNewsletterDone(true)
+      return
+    }
+    setNewsletterSubmitting(true)
+    try {
+      const { error } = await client.rpc('subscribe_newsletter', { p_email: email, p_source: 'web' })
+      if (error) throw error
+      setNewsletterDone(true)
+      void client.functions
+        .invoke('newsletter-welcome', { body: { email } })
+        .then(({ error: emailError }) => {
+          if (emailError) console.warn('No se pudo enviar el correo de bienvenida:', emailError.message)
+        })
+        .catch((emailError) => console.warn('No se pudo enviar el correo de bienvenida:', emailError))
+    } catch (error) {
+      console.warn('No se pudo guardar la suscripción:', error)
+      setNewsletterError('No pudimos guardar tu correo. Revisa tu conexión e inténtalo de nuevo.')
+    } finally {
+      setNewsletterSubmitting(false)
+    }
+  }
+
+  const openAuthModal = () => {
+    setAuthOpen(true)
+    setAuthError(null)
+    setAuthNotice(null)
+  }
+
+  const authRedirectUrl = `${window.location.origin}${window.location.pathname}`
+
+  const handleGoogleLogin = async () => {
+    setAuthError(null)
+    setAuthNotice(null)
+    const client = supabase
+    if (!client) {
+      setAuthOpen(false)
+      showToast('Conecta Supabase para activar el acceso con Google.')
+      return
+    }
+    setAuthBusy(true)
+    const { error } = await client.auth.signInWithOAuth({
+      provider: 'google',
+      options: { redirectTo: authRedirectUrl },
+    })
+    if (error) {
+      setAuthBusy(false)
+      setAuthError('No pudimos abrir el acceso con Google. Inténtalo de nuevo.')
+    }
+  }
+
+  const handleEmailLogin = async (event: FormEvent) => {
+    event.preventDefault()
+    setAuthError(null)
+    setAuthNotice(null)
+    const email = authEmail.trim()
+    if (!EMAIL_RE.test(email)) {
+      setAuthError('Escribe un correo válido.')
+      return
+    }
+    const client = supabase
+    if (!client) {
+      setAuthOpen(false)
+      showToast('Conecta Supabase para activar el acceso por correo.')
+      return
+    }
+    setAuthBusy(true)
+    const { error } = await client.auth.signInWithOtp({
+      email,
+      options: { emailRedirectTo: authRedirectUrl },
+    })
+    setAuthBusy(false)
+    if (error) setAuthError('No pudimos enviar el enlace. Revisa el correo e inténtalo de nuevo.')
+    else setAuthNotice('Te enviamos un enlace de acceso a tu correo. Ábrelo en este dispositivo.')
+  }
+
+  const handleSignOut = async () => {
+    const client = supabase
+    if (!client) return
+    setAuthBusy(true)
+    try {
+      await client.auth.signOut()
+    } catch (error) {
+      console.warn('No se pudo cerrar la sesión:', error)
+    }
+    setAuthBusy(false)
+    setAuthEmail('')
+    setAuthNotice(null)
+    setAuthError(null)
+    setAuthOpen(false)
+    showToast('Sesión cerrada')
   }
 
   const headerSolid = scrolled || menuOpen
@@ -520,7 +884,11 @@ export default function App() {
                         onClick={() => openQuickView(product)}
                       >
                         <span className="search-result__thumb" style={{ backgroundColor: product.tile }}>
-                          <GarmentArt art={product.art} label="" />
+                          {product.imageUrl ? (
+                            <img src={product.imageUrl} alt={product.name} loading="lazy" />
+                          ) : (
+                            <GarmentArt art={product.art} label="" />
+                          )}
                         </span>
                         <span className="search-result__text">
                           <strong>{product.name}</strong>
@@ -553,9 +921,14 @@ export default function App() {
             <button type="button" className="icon-plain header__search-mobile" onClick={() => setMobileSearchOpen(true)} aria-label="Buscar">
               <Search size={21} />
             </button>
-            <button type="button" className="header__account" onClick={() => setAuthOpen(true)}>
+            <button
+              type="button"
+              className="header__account"
+              onClick={openAuthModal}
+              aria-label={authUser ? `Cuenta de ${authUser.name}` : 'Ingresar a tu cuenta'}
+            >
               <User size={20} />
-              <span>Ingresar</span>
+              <span>{authUser ? authUser.name.split(' ')[0] : 'Ingresar'}</span>
             </button>
             <button type="button" className="icon-plain header__fav" onClick={() => { setCategory('Todo'); setSearch(''); scrollTo('catalogo'); showToast(favorites.length ? `Tienes ${favorites.length} favorito${favorites.length === 1 ? '' : 's'}` : 'Toca el corazón de una prenda para guardarla') }} aria-label={`Favoritos (${favorites.length})`}>
               <Heart size={21} />
@@ -665,7 +1038,7 @@ export default function App() {
             </div>
 
             <div className="product-grid">
-              {PRODUCTS.filter((product) => product.deal).map((product) => (
+              {products.filter((product) => product.deal).map((product) => (
                 <ProductCard
                   key={product.id}
                   product={product}
@@ -757,7 +1130,11 @@ export default function App() {
                   <li key={product.id}>
                     <button type="button" className="look__item" onClick={() => openQuickView(product)}>
                       <span className="look__thumb" style={{ backgroundColor: product.tile }}>
-                        <GarmentArt art={product.art} label="" />
+                        {product.imageUrl ? (
+                          <img src={product.imageUrl} alt="" loading="lazy" />
+                        ) : (
+                          <GarmentArt art={product.art} label="" />
+                        )}
                       </span>
                       <span>
                         <strong>{product.name}</strong>
@@ -826,8 +1203,11 @@ export default function App() {
                     onChange={(event) => { setNewsletterEmail(event.target.value); setNewsletterError('') }}
                     aria-invalid={Boolean(newsletterError)}
                     aria-describedby={newsletterError ? 'newsletter-error' : undefined}
+                    disabled={newsletterSubmitting}
                   />
-                  <button type="submit" className="btn btn--ink">Quiero recibir ofertas</button>
+                  <button type="submit" className="btn btn--ink" disabled={newsletterSubmitting}>
+                    {newsletterSubmitting ? 'Guardando…' : 'Quiero recibir ofertas'}
+                  </button>
                 </div>
                 {newsletterError && <p className="newsletter__error" id="newsletter-error" role="alert">{newsletterError}</p>}
                 <label className="newsletter__consent">
@@ -845,7 +1225,11 @@ export default function App() {
           <div className="footer__brand">
             <span className="logo logo--footer">Vestia<span>.</span></span>
             <p>Moda pensada para el clima, el ritmo y el presupuesto de Panamá.</p>
-            <p className="footer__note">Diseño de tienda en revisión · Pagos y cuentas se conectan en la siguiente fase.</p>
+            <p className="footer__note">
+              {isSupabaseConfigured
+                ? 'Catálogo y pedidos guardados con Supabase · Cuenta con Google y ofertas por correo.'
+                : 'Diseño de tienda en revisión · Pagos y cuentas se conectan en la siguiente fase.'}
+            </p>
           </div>
           <div className="footer__col">
             <h3>Tienda</h3>
@@ -913,7 +1297,11 @@ export default function App() {
                       {cartDetails.map((item) => (
                         <li key={item.key} className="cart-item">
                           <div className="cart-item__thumb" style={{ backgroundColor: item.product.tile }}>
-                            <GarmentArt art={item.product.art} label={item.product.name} />
+                            {item.product.imageUrl ? (
+                              <img src={item.product.imageUrl} alt={item.product.name} loading="lazy" />
+                            ) : (
+                              <GarmentArt art={item.product.art} label={item.product.name} />
+                            )}
                           </div>
                           <div className="cart-item__body">
                             <div className="cart-item__top">
@@ -1150,9 +1538,9 @@ export default function App() {
                     <div><dt>Envío</dt><dd>{shipping === 0 ? 'Gratis' : formatPrice(shipping)}</dd></div>
                     <div className="cart-summary__total"><dt>Total a pagar al recibir</dt><dd>{formatPrice(total)}</dd></div>
                   </dl>
-                  <button type="submit" className="btn btn--accent btn--block">
+                  <button type="submit" className="btn btn--accent btn--block" disabled={submittingOrder} aria-busy={submittingOrder}>
                     <Banknote size={17} aria-hidden="true" />
-                    Confirmar pedido · {formatPrice(total)}
+                    {submittingOrder ? 'Registrando pedido…' : `Confirmar pedido · ${formatPrice(total)}`}
                   </button>
                   <p className="cart-summary__note"><MapPin size={14} aria-hidden="true" /> Entrega en 2 a 4 días hábiles</p>
                 </footer>
@@ -1241,8 +1629,8 @@ export default function App() {
               </button>
             </nav>
             <div className="side-menu__foot">
-              <button type="button" className="btn btn--ink btn--block" onClick={() => { setMenuOpen(false); setAuthOpen(true) }}>
-                <User size={17} /> Ingresar con Google
+              <button type="button" className="btn btn--ink btn--block" onClick={() => { setMenuOpen(false); openAuthModal() }}>
+                <User size={17} /> {authUser ? `Hola, ${authUser.name.split(' ')[0]}` : 'Ingresar con Google'}
               </button>
               <button type="button" className="btn btn--ghost btn--block" onClick={() => { setMenuOpen(false); setMobileSearchOpen(true) }}>
                 <Search size={17} /> Buscar productos
@@ -1275,7 +1663,11 @@ export default function App() {
                 searchResults.map((product) => (
                   <button type="button" key={product.id} className="search-result" onClick={() => openQuickView(product)}>
                     <span className="search-result__thumb" style={{ backgroundColor: product.tile }}>
-                      <GarmentArt art={product.art} label="" />
+                      {product.imageUrl ? (
+                        <img src={product.imageUrl} alt={product.name} loading="lazy" />
+                      ) : (
+                        <GarmentArt art={product.art} label="" />
+                      )}
                     </span>
                     <span className="search-result__text">
                       <strong>{product.name}</strong>
@@ -1305,7 +1697,11 @@ export default function App() {
           <div className="product-modal" role="dialog" aria-modal="true" aria-label={quickView.name}>
             <button type="button" className="icon-round product-modal__close" onClick={() => setQuickView(null)} aria-label="Cerrar vista rápida"><X size={19} /></button>
             <div className="product-modal__media" style={{ backgroundColor: quickView.tile }}>
-              <GarmentArt art={quickView.art} label={quickView.name} />
+              {quickView.imageUrl ? (
+                <img src={quickView.imageUrl} alt={quickView.name} />
+              ) : (
+                <GarmentArt art={quickView.art} label={quickView.name} />
+              )}
               {quickView.oldPrice && <span className="product-card__discount">-{discountPercent(quickView)}%</span>}
             </div>
             <div className="product-modal__body">
@@ -1397,35 +1793,97 @@ export default function App() {
         </div>
       )}
 
-      {/* Ingresar */}
+      {/* Cuenta e ingreso */}
       {authOpen && (
         <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setAuthOpen(false) }}>
           <div className="auth-modal" role="dialog" aria-modal="true" aria-labelledby="auth-title">
             <button type="button" className="icon-round auth-modal__close" onClick={() => setAuthOpen(false)} aria-label="Cerrar"><X size={19} /></button>
             <span className="logo auth-modal__logo">Vestia<span>.</span></span>
-            <h2 id="auth-title">Entra a tu cuenta</h2>
-            <p>Guarda tus favoritos, revisa tus pedidos y recibe ofertas pensadas para ti.</p>
-            <button
-              type="button"
-              className="google-button"
-              onClick={() => {
-                setAuthOpen(false)
-                showToast('El acceso con Google se conecta en la siguiente fase.')
-              }}
-            >
-              <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
-                <path fill="#4285F4" d="M23.5 12.3c0-.9-.1-1.6-.2-2.3H12v4.4h6.5c-.1 1.1-.8 2.7-2.3 3.8l-.1.1 3.4 2.6.2.1c2.1-1.9 3.8-4.9 3.8-8.7Z" />
-                <path fill="#34A853" d="M12 24c3.1 0 5.7-1 7.6-2.8l-3.6-2.8c-1 .7-2.3 1.1-4 1.1-3 0-5.6-2-6.5-4.7h-.1l-3.5 2.7-.1.1C3.7 21.3 7.6 24 12 24Z" />
-                <path fill="#FBBC05" d="M5.5 14.8c-.2-.7-.4-1.5-.4-2.3 0-.8.1-1.6.4-2.3V10L1.8 7.3l-.1.1C.7 9.1 0 11 0 12.5s.7 3.4 1.7 5.1l3.8-2.8Z" />
-                <path fill="#EA4335" d="M12 4.7c2.1 0 3.6.9 4.4 1.7l3.2-3.1C17.7 1.2 15.1 0 12 0 7.6 0 3.7 2.7 1.7 6.6l3.8 2.9C6.4 6.8 9 4.7 12 4.7Z" />
-              </svg>
-              Continuar con Google
-            </button>
-            <div className="auth-modal__divider"><span>o</span></div>
-            <label className="auth-modal__label" htmlFor="auth-email">Correo electrónico</label>
-            <input id="auth-email" type="email" placeholder="tu@correo.com" autoComplete="email" />
-            <p className="auth-modal__note">También podrás entrar con tu correo y contraseña cuando se conecte la cuenta.</p>
-            <p className="auth-modal__legal">Al continuar aceptas los términos de uso y la política de privacidad de Vestia.</p>
+
+            {authUser ? (
+              <>
+                <h2 id="auth-title">Hola, {authUser.name.split(' ')[0]}</h2>
+                <p>
+                  {authUser.email}
+                  {isSupabaseConfigured ? ' · Sesión iniciada' : ''}
+                </p>
+                <div className="auth-account">
+                  <div className="auth-account__head">
+                    <strong>Mis últimos pedidos</strong>
+                    <span>
+                      {accountOrdersLoading
+                        ? 'Cargando…'
+                        : accountOrders.length === 0
+                          ? 'Aún no tienes pedidos'
+                          : `${accountOrders.length} reciente${accountOrders.length === 1 ? '' : 's'}`}
+                    </span>
+                  </div>
+                  {accountOrders.length > 0 && (
+                    <ul className="auth-orders">
+                      {accountOrders.map((order) => (
+                        <li key={order.number}>
+                          <div>
+                            <strong>{order.number}</strong>
+                            <small>
+                              {new Date(order.createdAt).toLocaleDateString('es-PA', {
+                                day: '2-digit',
+                                month: 'short',
+                                year: 'numeric',
+                              })}
+                              {order.items.length > 0
+                                ? ` · ${order.items.map((item) => `${item.qty}× ${item.name}`).join(', ')}`
+                                : ''}
+                            </small>
+                          </div>
+                          <span>{formatPrice(order.total)}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                  <p className="auth-account__hint">Tus favoritos se guardan en tu cuenta y se sincronizan en este dispositivo.</p>
+                </div>
+                <button type="button" className="btn btn--ink btn--block auth-modal__signout" onClick={handleSignOut} disabled={authBusy}>
+                  <LogOut size={17} /> {authBusy ? 'Cerrando sesión…' : 'Cerrar sesión'}
+                </button>
+              </>
+            ) : (
+              <>
+                <h2 id="auth-title">Entra a tu cuenta</h2>
+                <p>Guarda tus favoritos, revisa tus pedidos y recibe ofertas pensadas para ti.</p>
+                <button type="button" className="google-button" onClick={handleGoogleLogin} disabled={authBusy}>
+                  <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
+                    <path fill="#4285F4" d="M23.5 12.3c0-.9-.1-1.6-.2-2.3H12v4.4h6.5c-.1 1.1-.8 2.7-2.3 3.8l-.1.1 3.4 2.6.2.1c2.1-1.9 3.8-4.9 3.8-8.7Z" />
+                    <path fill="#34A853" d="M12 24c3.1 0 5.7-1 7.6-2.8l-3.6-2.8c-1 .7-2.3 1.1-4 1.1-3 0-5.6-2-6.5-4.7h-.1l-3.5 2.7-.1.1C3.7 21.3 7.6 24 12 24Z" />
+                    <path fill="#FBBC05" d="M5.5 14.8c-.2-.7-.4-1.5-.4-2.3 0-.8.1-1.6.4-2.3V10L1.8 7.3l-.1.1C.7 9.1 0 11 0 12.5s.7 3.4 1.7 5.1l3.8-2.8Z" />
+                    <path fill="#EA4335" d="M12 4.7c2.1 0 3.6.9 4.4 1.7l3.2-3.1C17.7 1.2 15.1 0 12 0 7.6 0 3.7 2.7 1.7 6.6l3.8 2.9C6.4 6.8 9 4.7 12 4.7Z" />
+                  </svg>
+                  {authBusy ? 'Conectando…' : 'Continuar con Google'}
+                </button>
+                <div className="auth-modal__divider"><span>o</span></div>
+                <form className="auth-modal__email" onSubmit={handleEmailLogin} noValidate>
+                  <label className="auth-modal__label" htmlFor="auth-email">Correo electrónico</label>
+                  <input
+                    id="auth-email"
+                    type="email"
+                    placeholder="tu@correo.com"
+                    autoComplete="email"
+                    value={authEmail}
+                    onChange={(event) => {
+                      setAuthEmail(event.target.value)
+                      setAuthError(null)
+                      setAuthNotice(null)
+                    }}
+                  />
+                  <button type="submit" className="btn btn--ink btn--block auth-modal__email-submit" disabled={authBusy}>
+                    <Mail size={17} /> Recibir enlace de acceso
+                  </button>
+                </form>
+                {authError && <p className="auth-modal__error" role="alert">{authError}</p>}
+                {authNotice && <p className="auth-modal__notice" role="status">{authNotice}</p>}
+                <p className="auth-modal__note">Sin contraseñas: entra con Google o te enviamos un enlace mágico a tu correo.</p>
+                <p className="auth-modal__legal">Al continuar aceptas los términos de uso y la política de privacidad de Vestia.</p>
+              </>
+            )}
           </div>
         </div>
       )}
