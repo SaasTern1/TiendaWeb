@@ -319,7 +319,7 @@ export default function App() {
 
           <nav className="main-nav" aria-label="Navegación principal">
             <button type="button" onClick={() => { setCategory('Todo'); setSearch(''); scrollTo('catalogo') }}>Nuevo</button>
-            {(['Mujer', 'Hombre', 'Calzado', 'Accesorios'] as Category[]).map((name) => (
+            {(['Mujer', 'Calzado', 'Accesorios'] as Category[]).map((name) => (
               <button type="button" key={name} onClick={() => selectCategory(name)}>{name}</button>
             ))}
             <button type="button" className="main-nav__deals" onClick={() => scrollTo('ofertas')}>Ofertas</button>
@@ -533,7 +533,7 @@ export default function App() {
                 <p>
                   {normalizedSearch
                     ? `${visibleProducts.length} prenda${visibleProducts.length === 1 ? '' : 's'} encontrada${visibleProducts.length === 1 ? '' : 's'}.`
-                    : 'Piezas versátiles, tallas para todos y envíos a todo el país.'}
+                    : 'Piezas versátiles, tallas para todas y envíos a todo el país.'}
                 </p>
               </div>
               <label className="sort-control">
@@ -548,7 +548,7 @@ export default function App() {
             </div>
 
             <div className="filter-row">
-              {(['Todo', 'Mujer', 'Hombre', 'Calzado', 'Accesorios'] as CategoryFilter[]).map((name) => (
+              {(['Todo', 'Mujer', 'Calzado', 'Accesorios'] as CategoryFilter[]).map((name) => (
                 <button
                   type="button"
                   key={name}
@@ -696,7 +696,6 @@ export default function App() {
             <h3>Tienda</h3>
             <button type="button" onClick={() => selectCategory('Todo')}>Novedades</button>
             <button type="button" onClick={() => selectCategory('Mujer')}>Mujer</button>
-            <button type="button" onClick={() => selectCategory('Hombre')}>Hombre</button>
             <button type="button" onClick={() => scrollTo('ofertas')}>Ofertas del día</button>
           </div>
           <div className="footer__col">
@@ -820,7 +819,7 @@ export default function App() {
               <button type="button" className="icon-round" onClick={() => setMenuOpen(false)} aria-label="Cerrar menú"><X size={19} /></button>
             </div>
             <nav className="side-menu__nav" aria-label="Categorías">
-              {(['Mujer', 'Hombre', 'Calzado', 'Accesorios'] as Category[]).map((name) => (
+              {(['Mujer', 'Calzado', 'Accesorios'] as Category[]).map((name) => (
                 <button type="button" key={name} onClick={() => selectCategory(name)}>
                   {name}
                   <ChevronRight size={17} />

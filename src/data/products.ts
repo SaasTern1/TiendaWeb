@@ -1,4 +1,4 @@
-export type Category = 'Mujer' | 'Hombre' | 'Calzado' | 'Accesorios'
+export type Category = 'Mujer' | 'Calzado' | 'Accesorios'
 
 export type ArtKey =
   | 'dress'
@@ -34,7 +34,6 @@ export type Product = {
 
 export const CATEGORIES: { name: Category; art: ArtKey; tile: string; note: string }[] = [
   { name: 'Mujer', art: 'dress', tile: '#ffd9c9', note: 'Vestidos, blazers y más' },
-  { name: 'Hombre', art: 'shirt', tile: '#cfe2fb', note: 'Camisas, pantalones y capas' },
   { name: 'Calzado', art: 'sneakers', tile: '#d3eadf', note: 'Para caminar todo el día' },
   { name: 'Accesorios', art: 'bag', tile: '#ffe4bf', note: 'El detalle que completa' },
 ]
@@ -85,8 +84,8 @@ export const PRODUCTS: Product[] = [
   },
   {
     id: 'camisa-lino',
-    name: 'Camisa de lino relax',
-    category: 'Hombre',
+    name: 'Camisa oversize de lino',
+    category: 'Mujer',
     price: 28.9,
     oldPrice: 44.9,
     rating: 4.6,
@@ -94,13 +93,13 @@ export const PRODUCTS: Product[] = [
     art: 'shirt',
     tile: '#d7e6fb',
     description:
-      'Lino liviano con botones nacarados y mangas enrollables. Se arruga poco y respira en el calor.',
+      'Lino liviano con botones nacarados y caída holgada. Combina con jeans, falda o shorts y respira en el calor.',
     colors: [
       { name: 'Blanco', hex: '#f7f5f0' },
       { name: 'Arena', hex: '#d9c7aa' },
       { name: 'Azul cielo', hex: '#9dc0e8' },
     ],
-    sizes: ['S', 'M', 'L', 'XL', 'XXL'],
+    sizes: ['XS', 'S', 'M', 'L', 'XL'],
     deal: true,
     stockLeft: 12,
     collection: 'esencial',
@@ -165,27 +164,27 @@ export const PRODUCTS: Product[] = [
   },
   {
     id: 'cargo-utility',
-    name: 'Pantalón cargo utility',
-    category: 'Hombre',
+    name: 'Pantalón cargo wide leg',
+    category: 'Mujer',
     price: 34.9,
     rating: 4.5,
     reviews: 126,
     art: 'cargo',
     tile: '#e6dcc5',
     description:
-      'Pierna ancha con bolsillos laterales, cordón en la cintura y refuerzos en las rodillas. Comodidad sin esfuerzo.',
+      'Tiro alto, pierna ancha y bolsillos laterales con cordón en la cintura. Comodidad sin esfuerzo todo el día.',
     colors: [
       { name: 'Oliva', hex: '#6f7a4e' },
       { name: 'Negro', hex: '#222127' },
       { name: 'Arena', hex: '#c7b38f' },
     ],
-    sizes: ['28', '30', '32', '34', '36', '38'],
+    sizes: ['XS', 'S', 'M', 'L', 'XL'],
     collection: 'nueva',
   },
   {
     id: 'sudadera-sol',
-    name: 'Sudadera Sol',
-    category: 'Hombre',
+    name: 'Sudadera oversize Sol',
+    category: 'Mujer',
     price: 31.9,
     rating: 4.6,
     reviews: 97,
@@ -197,13 +196,13 @@ export const PRODUCTS: Product[] = [
       { name: 'Mantequilla', hex: '#f6d36b' },
       { name: 'Gris', hex: '#b9b7bd' },
     ],
-    sizes: ['S', 'M', 'L', 'XL', 'XXL'],
+    sizes: ['XS', 'S', 'M', 'L', 'XL'],
     collection: 'nueva',
   },
   {
     id: 'chaqueta-denim',
-    name: 'Chaqueta de denim',
-    category: 'Hombre',
+    name: 'Chaqueta de denim oversize',
+    category: 'Mujer',
     price: 39.9,
     oldPrice: 54.9,
     rating: 4.7,
@@ -211,12 +210,12 @@ export const PRODUCTS: Product[] = [
     art: 'jacket',
     tile: '#cfe2ef',
     description:
-      'Denim rígido con lavado medio, bolsillos en el pecho y botones metálicos. Mejora con cada lavada.',
+      'Denim rígido con lavado medio, bolsillos en el pecho y botones metálicos. Queda perfecta sobre vestidos y tops.',
     colors: [
       { name: 'Azul medio', hex: '#4c6fa8' },
       { name: 'Azul oscuro', hex: '#2f436b' },
     ],
-    sizes: ['S', 'M', 'L', 'XL'],
+    sizes: ['XS', 'S', 'M', 'L', 'XL'],
     collection: 'esencial',
   },
   {
