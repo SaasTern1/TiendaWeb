@@ -25,7 +25,7 @@ Abre `http://127.0.0.1:5199`.
 - Look completo con 15% de descuento adicional.
 - Contador de ofertas hasta medianoche.
 - Formulario de suscripción a ofertas con validación.
-- Diseño adaptable a móvil: menú lateral, búsqueda y bolsa.
+- Diseño adaptable a móviles y tablets (desde 320 px): menú lateral, búsqueda, bolsa y formulario de pedido optimizados, con campos de 16 px para evitar el zoom automático en iOS y ajustes para pantallas bajas (móvil en horizontal).
 
 ## Siguiente fase (cuando apruebes el diseño)
 

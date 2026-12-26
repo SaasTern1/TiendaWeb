@@ -1706,6 +1706,8 @@ h2 {
   z-index: 100;
   display: flex;
   justify-content: flex-end;
+  height: 100dvh;
+  overflow: hidden;
   background: rgba(12, 10, 20, 0.55);
   backdrop-filter: blur(4px);
   animation: fadeIn 0.2s ease-out;
@@ -2178,6 +2180,8 @@ h2 {
   background: #fff;
   font-size: 15px;
   line-height: 1.45;
+  -webkit-appearance: none;
+  appearance: none;
   transition: border-color 0.2s, box-shadow 0.2s, background-color 0.2s;
 }
 
@@ -2674,6 +2678,12 @@ h2 {
   background: rgba(255, 255, 255, 0.92);
 }
 
+.product-modal__close-mobile {
+  display: none;
+  background: rgba(255, 255, 255, 0.96);
+  box-shadow: 0 6px 18px rgba(21, 19, 26, 0.14);
+}
+
 .product-modal__media {
   position: relative;
   display: grid;
@@ -2964,6 +2974,7 @@ h2 {
   display: flex;
   align-items: center;
   gap: 10px;
+  width: max-content;
   max-width: calc(100vw - 32px);
   padding: 10px 20px 10px 11px;
   border-radius: 999px;
@@ -2974,6 +2985,7 @@ h2 {
   line-height: 1.35;
   box-shadow: 0 16px 40px rgba(0, 0, 0, 0.3);
   transform: translateX(-50%);
+  pointer-events: none;
   animation: toastIn 0.32s var(--ease);
 }
 
@@ -3092,6 +3104,18 @@ h2 {
   .footer__col:last-child {
     grid-column: 1 / -1;
   }
+
+  /* 16px evita el zoom automático de Safari en iOS al enfocar un campo */
+  .field input,
+  .field select,
+  .field textarea,
+  .auth-modal input,
+  .cart-coupon__form input,
+  .newsletter__row input,
+  .sort-control select,
+  .header-search input {
+    font-size: 16px;
+  }
 }
 
 @media (hover: none) {
@@ -3105,6 +3129,11 @@ h2 {
 }
 
 @media (max-width: 900px) {
+  .announce__track span:nth-of-type(3),
+  .announce__track i:nth-of-type(2) {
+    display: none;
+  }
+
   .hero__inner {
     grid-template-columns: 1fr;
     min-height: 0;
@@ -3181,6 +3210,17 @@ h2 {
   .footer__col:last-child {
     grid-column: auto;
   }
+
+  .product-modal__body {
+    padding: 32px 24px 28px;
+  }
+
+  .product-modal__add {
+    gap: 7px;
+    padding: 0 14px;
+    font-size: 14px;
+    white-space: nowrap;
+  }
 }
 
 @media (max-width: 760px) {
@@ -3196,11 +3236,6 @@ h2 {
     height: 36px;
   }
 
-  .announce__track span:nth-of-type(3),
-  .announce__track i:nth-of-type(2) {
-    display: none;
-  }
-
   .site-header {
     height: 64px;
   }
@@ -3211,8 +3246,8 @@ h2 {
 
   .header__burger {
     display: inline-grid;
-    width: 38px;
-    height: 38px;
+    width: 40px;
+    height: 40px;
   }
 
   .logo {
@@ -3225,13 +3260,14 @@ h2 {
 
   .header__search-mobile {
     display: inline-grid;
-    width: 38px;
-    height: 38px;
+    width: 40px;
+    height: 40px;
   }
 
   .header__account {
     padding: 0;
-    width: 38px;
+    width: 40px;
+    height: 40px;
     justify-content: center;
   }
 
@@ -3241,8 +3277,8 @@ h2 {
 
   .header__fav,
   .header__cart {
-    width: 38px;
-    height: 38px;
+    width: 40px;
+    height: 40px;
   }
 
   .header__actions {
@@ -3472,6 +3508,18 @@ h2 {
     padding: 0;
   }
 
+  .product-modal__close {
+    display: none;
+  }
+
+  .product-modal__close-mobile {
+    position: sticky;
+    top: 10px;
+    z-index: 5;
+    display: grid;
+    margin: -60px -6px 22px auto;
+  }
+
   .product-modal__body {
     padding: 22px 20px 24px;
   }
@@ -3505,7 +3553,18 @@ h2 {
   }
 
   .cart-summary {
-    padding: 14px 18px 18px;
+    padding: 14px 18px calc(18px + env(safe-area-inset-bottom));
+  }
+
+  .cart-item__remove {
+    width: 38px;
+    height: 38px;
+    margin: -4px -4px 0 0;
+  }
+
+  .qty-stepper button {
+    width: 34px;
+    height: 34px;
   }
 
   .checkout__body,
@@ -3513,8 +3572,55 @@ h2 {
     padding: 16px 18px 18px;
   }
 
+  /* En teléfonos el pie muestra solo el total para dejar espacio al formulario */
+  .checkout__foot {
+    padding-top: 10px;
+  }
+
+  .checkout__foot dl {
+    margin-bottom: 9px;
+  }
+
+  .checkout__foot dl > div:not(.cart-summary__total) {
+    display: none;
+  }
+
+  .checkout__foot .cart-summary__total {
+    margin-top: 0;
+    padding-top: 0;
+    border-top: 0;
+  }
+
+  .checkout__foot .cart-summary__note {
+    margin-top: 7px;
+  }
+
+  .side-menu {
+    padding-bottom: calc(24px + env(safe-area-inset-bottom));
+  }
+
+  .toast {
+    bottom: 16px;
+    gap: 8px;
+    max-width: calc(100vw - 24px);
+    padding: 8px 14px 8px 9px;
+    font-size: 13px;
+  }
+
+  .toast > span {
+    width: 24px;
+    height: 24px;
+  }
+
   .auth-modal {
     padding: 32px 22px 24px;
+  }
+}
+
+@media (max-width: 620px) {
+  .announce__track span:nth-of-type(2),
+  .announce__track i {
+    display: none;
   }
 }
 
@@ -3522,10 +3628,6 @@ h2 {
   .field-row {
     grid-template-columns: 1fr;
     gap: 0;
-  }
-
-  .announce__track span:nth-of-type(2) {
-    display: none;
   }
 
   .hero__copy h1 {
@@ -3569,6 +3671,100 @@ h2 {
 
   .product-modal__add {
     flex-basis: 100%;
+  }
+
+  .product-modal__media {
+    height: 220px;
+  }
+
+  .product-modal__media .garment-art {
+    width: 185px;
+    height: 185px;
+  }
+}
+
+@media (max-width: 380px) {
+  .header__inner {
+    gap: 4px;
+  }
+
+  .logo {
+    font-size: 24px;
+  }
+
+  .cart-drawer__head {
+    padding: 14px 14px;
+  }
+
+  .cart-drawer__head h2 {
+    font-size: 23px;
+  }
+
+  .cart-shipping,
+  .cart-items,
+  .cart-coupon,
+  .cart-summary {
+    padding-inline: 14px;
+  }
+
+  .checkout__body,
+  .checkout-success__body {
+    padding: 14px 14px 16px;
+  }
+
+  .checkout__foot .btn--block {
+    padding-inline: 12px;
+    font-size: 14px;
+  }
+
+  .product-grid {
+    gap: 22px 10px;
+  }
+
+  .category-tile {
+    padding: 14px;
+  }
+
+  .category-tile__copy strong {
+    font-size: 20px;
+  }
+
+  .hero__stage {
+    height: 300px;
+  }
+
+  .hero__blob {
+    width: 200px;
+    height: 200px;
+  }
+}
+
+/* Ventanas bajas o teléfonos en horizontal ------------------------------- */
+
+@media (max-height: 560px) {
+  .cart-drawer__head {
+    padding-block: 10px;
+  }
+
+  .cart-drawer__head h2 {
+    font-size: 23px;
+  }
+
+  .cart-shipping {
+    padding-block: 9px 10px;
+  }
+
+  .checkout__body,
+  .checkout-success__body {
+    padding-block: 12px 14px;
+  }
+
+  .cart-summary {
+    padding-block: 10px 12px;
+  }
+
+  .cart-summary__note {
+    display: none;
   }
 }
 

@@ -384,7 +384,6 @@ export default function App() {
     setCoupon('')
     setCouponInput('')
     setCheckoutStep('success')
-    showToast('Pedido registrado. Pagas al recibirlo.')
   }
 
   const addLook = () => {
@@ -406,6 +405,7 @@ export default function App() {
       return next
     })
     if (!coupon || (COUPONS[coupon]?.percent ?? 0) < COUPONS.LOOK15.percent) setCoupon('LOOK15')
+    setToast(null)
     setCartOpen(true)
   }
 
@@ -561,7 +561,7 @@ export default function App() {
               <Heart size={21} />
               {favorites.length > 0 && <span className="count-dot">{favorites.length}</span>}
             </button>
-            <button type="button" className="icon-plain header__cart" onClick={() => setCartOpen(true)} aria-label={`Abrir bolsa (${cartCount})`}>
+            <button type="button" className="icon-plain header__cart" onClick={() => { setToast(null); setCartOpen(true) }} aria-label={`Abrir bolsa (${cartCount})`}>
               <ShoppingBag size={22} />
               {cartCount > 0 && <span className="count-dot">{cartCount}</span>}
             </button>
@@ -964,7 +964,7 @@ export default function App() {
                         <div><dt>Envío</dt><dd>{shipping === 0 ? 'Gratis' : formatPrice(shipping)}</dd></div>
                         <div className="cart-summary__total"><dt>Total</dt><dd>{formatPrice(total)}</dd></div>
                       </dl>
-                      <button type="button" className="btn btn--accent btn--block" onClick={() => { setCheckoutErrors({}); setCheckoutStep('delivery') }}>
+                      <button type="button" className="btn btn--accent btn--block" onClick={() => { setToast(null); setCheckoutErrors({}); setCheckoutStep('delivery') }}>
                         Realizar pedido
                         <ArrowRight size={17} />
                       </button>
@@ -1309,6 +1309,14 @@ export default function App() {
               {quickView.oldPrice && <span className="product-card__discount">-{discountPercent(quickView)}%</span>}
             </div>
             <div className="product-modal__body">
+              <button
+                type="button"
+                className="icon-round product-modal__close-mobile"
+                onClick={() => setQuickView(null)}
+                aria-label="Cerrar vista rápida"
+              >
+                <X size={19} />
+              </button>
               <p className="product-modal__cat">{quickView.category}</p>
               <h2>{quickView.name}</h2>
               <div className="product-modal__rating">
